@@ -27,7 +27,9 @@ The referenced run must:
 - be triggered by a direct `push` event;
 - have every returned job completed successfully.
 
-The exact staging commit must have one parent, and its changed-file set and file bytes must match the signed candidate plan. The dedicated validation workflow is a prerequisite: until it is merged into the private repository's default branch, external CI evidence cannot be accepted.
+The exact staging commit must have one parent equal to the current head of the policy-pinned `design/ghost-continuity-runner-v1` base branch. Its changed-file set and staged file bytes must match the signed candidate plan; the verifier independently retrieves the parent file bytes, checks every `expected_sha256`, and reconstructs the unified diff to compare it with the signed diff.
+
+The workflow's Git blob SHA is pinned in external policy and checked both on the private default branch and at the exact staging commit. A modified workflow therefore fails even if it keeps the same path/name. The dedicated validation workflow is a prerequisite: until it is merged into the private repository's default branch, external CI evidence cannot be accepted.
 
 ## Invocation
 
