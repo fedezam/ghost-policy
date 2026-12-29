@@ -28,8 +28,8 @@
 ## Residual risks
 
 - A pinned human key proves possession, not a civil or legal identity.
-- A compromised GitHub account, GitHub Actions platform, or trusted workflow can falsify upstream evidence.
-- A read-only source token is still a credential and must be supplied only at verifier runtime; it is never committed or stored by this repository.
+- A compromised GitHub account, GitHub Actions platform, or trusted workflow can falsify upstream evidence. The pinned workflow's Docker image build and package installation occur before candidate code executes; candidate tests then run in a networkless, read-only container.
+- A read-only source token is still a credential and must be supplied only at verifier runtime; it is never committed or stored by this repository. The external CI test process receives no token, runs without network access, and sees the source workspace read-only.
 - CI success proves only the checks that the pinned workflow actually runs. Human review must inspect workflow changes and test coverage.
 - Branch protection/rulesets are repository settings and are not established by these source files. The supervisor is not an operational trust anchor until an administrator configures and independently verifies them.
 
