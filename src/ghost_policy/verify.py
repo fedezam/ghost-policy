@@ -8,6 +8,7 @@ persisted or forwarded to a workflow.
 from __future__ import annotations
 
 import argparse
+import difflib
 import base64
 import hashlib
 import json
@@ -16,6 +17,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes, serialization
@@ -78,10 +80,20 @@ def api_get(url: str, token: str) -> dict:
     return value
 
 
+def api_get_optional(url: str, token: str):
+    try:
+        return api_get(url, token)
+    except PolicyError as exc:
+        if "HTTP 404" in str(exc):
+            return None
+        raise
+
+
 def validate_policy(policy: dict) -> None:
     if policy.get("schema") != POLICY_SCHEMA or policy.get("policy_version") != "1.0.0":
         raise PolicyError("Unknown or unsupported policy schema/version")
-    for field in ("source_repository", "required_workflow_path", "staging_branch_prefix"):
+    for field in ("source_repository", "source_default_branch", "staging_base_branch",
+                  "required_workflow_path", "required_workflow_blob_sha", "staging_branch_prefix"):
         if not isinstance(policy.get(field), str) or not policy[field]:
             raise PolicyError(f"Missing policy field: {field}")
     if not isinstance(policy.get("trusted_signer_fingerprints"), list):
@@ -228,7 +240,7 @@ def verify_receipt(candidate: dict, candidate_raw: bytes, receipt: dict, public_
 
 
 def verify_github_evidence(evidence: dict, policy: dict, token: str, candidate_paths: list,
-                           planned_contents: dict) -> dict:
+                           planned_contents: dict, plan: dict, expected_diff: str) -> dict:
     if evidence.get("schema") != "ghost.policy.github-ci-evidence.v1":
         raise PolicyError("Unknown GitHub CI evidence schema")
     run_id = evidence.get("workflow_run_id")
@@ -256,6 +268,13 @@ def verify_github_evidence(evidence: dict, policy: dict, token: str, candidate_p
     if run.get("event") != "push":
         raise PolicyError("Only a direct push validation on the policy staging branch is accepted")
 
+    # Pin the workflow's Git blob on both the default branch and the exact staged commit.
+    workflow_default = api_get(
+        f"{api}/contents/{workflow_path}?ref={quote(policy['source_default_branch'], safe='')}", token
+    )
+    if workflow_default.get("sha") != policy["required_workflow_blob_sha"]:
+        raise PolicyError("Default-branch CI workflow blob differs from the externally pinned version")
+
     jobs = api_get(f"{api}/actions/runs/{run_id}/jobs?per_page=100", token)
     job_rows = jobs.get("jobs")
     if not isinstance(job_rows, list) or not job_rows:
@@ -269,6 +288,17 @@ def verify_github_evidence(evidence: dict, policy: dict, token: str, candidate_p
     parents = commit.get("parents")
     if not isinstance(parents, list) or len(parents) != 1:
         raise PolicyError("Staging commit must have exactly one parent")
+    parent_sha = parents[0].get("sha")
+    if not isinstance(parent_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", parent_sha):
+        raise PolicyError("Staging commit parent SHA is invalid")
+
+    # Require the staging commit to be a direct child of the current trusted development branch.
+    base_branch = policy["staging_base_branch"]
+    base_ref = api_get(f"{api}/branches/{quote(base_branch, safe='')}", token)
+    current_base_sha = base_ref.get("commit", {}).get("sha")
+    if current_base_sha != parent_sha:
+        raise PolicyError("Staging commit is not based on the current policy-pinned source branch head")
+
     changed = commit.get("files")
     if not isinstance(changed, list):
         raise PolicyError("GitHub did not return the staging commit file list")
@@ -276,24 +306,56 @@ def verify_github_evidence(evidence: dict, policy: dict, token: str, candidate_p
     if actual_paths != sorted(candidate_paths):
         raise PolicyError("Staging commit changed-file set does not match the signed candidate plan")
 
-    for path, expected_bytes in planned_contents.items():
-        encoded = api_get(f"{api}/contents/{path}?ref={commit_sha}", token)
-        if encoded.get("type") != "file" or encoded.get("encoding") != "base64":
+    workflow_staged = api_get(f"{api}/contents/{workflow_path}?ref={commit_sha}", token)
+    if workflow_staged.get("sha") != policy["required_workflow_blob_sha"]:
+        raise PolicyError("Staging commit contains a different or modified CI workflow")
+
+    diff_chunks = []
+    for operation in plan["operations"]:
+        path = operation["path"]
+        expected_old_hash = operation.get("expected_sha256")
+        old_record = api_get_optional(f"{api}/contents/{path}?ref={parent_sha}", token)
+        if expected_old_hash is None:
+            if old_record is not None:
+                raise PolicyError(f"Plan expected a new file but the base already contains it: {path}")
+            old_bytes = b""
+        else:
+            if old_record is None or old_record.get("type") != "file":
+                raise PolicyError(f"Plan expected an existing base file but it is absent: {path}")
+            old_bytes = base64.b64decode(old_record.get("content", ""), validate=False)
+            if sha256(old_bytes) != expected_old_hash:
+                raise PolicyError(f"Base file hash does not match signed expected_sha256: {path}")
+
+        staged_record = api_get(f"{api}/contents/{path}?ref={commit_sha}", token)
+        if staged_record.get("type") != "file" or staged_record.get("encoding") != "base64":
             raise PolicyError(f"Staged file is not a regular base64 GitHub file: {path}")
-        try:
-            actual_bytes = base64.b64decode(encoded.get("content", ""), validate=False)
-        except Exception as exc:
-            raise PolicyError(f"Unable to decode staged file: {path}") from exc
+        actual_bytes = base64.b64decode(staged_record.get("content", ""), validate=False)
+        expected_bytes = planned_contents[path]
         if sha256(actual_bytes) != sha256(expected_bytes):
             raise PolicyError(f"Staged file bytes do not match signed plan: {path}")
+
+        try:
+            before = old_bytes.decode("utf-8").splitlines(True)
+            after = actual_bytes.decode("utf-8").splitlines(True)
+        except UnicodeDecodeError as exc:
+            raise PolicyError(f"Staged or base file is not UTF-8 text: {path}") from exc
+        diff_chunks.extend(difflib.unified_diff(
+            before, after, fromfile="a/" + path, tofile="b/" + path
+        ))
+
+    reconstructed_diff = "".join(diff_chunks)
+    if reconstructed_diff != expected_diff:
+        raise PolicyError("Signed candidate diff does not match the independently reconstructed commit diff")
 
     return {
         "workflow_run_id": run_id,
         "workflow_path": workflow_path,
+        "workflow_blob_sha": policy["required_workflow_blob_sha"],
         "workflow_conclusion": run.get("conclusion"),
         "staging_branch": branch,
         "staging_commit_sha": commit_sha,
-        "staging_parent_sha": parents[0].get("sha"),
+        "staging_parent_sha": parent_sha,
+        "staging_base_branch": base_branch,
         "verified_jobs": len(job_rows),
         "changed_files": actual_paths
     }
@@ -323,7 +385,7 @@ def verify_bundle(bundle_path: str, policy_path: str, public_key_path: str, toke
         raise PolicyError("Missing external GitHub CI evidence")
     plan, paths, contents = validate_candidate(candidate, candidate_raw, policy)
     fingerprint = verify_receipt(candidate, candidate_raw, receipt, public_key_path, policy)
-    ci = verify_github_evidence(evidence, policy, token, paths, contents)
+    ci = verify_github_evidence(evidence, policy, token, paths, contents, plan, candidate["unified_diff"])
     return {
         "schema": "ghost.policy.review-result.v1",
         "status": "valid_for_human_review",
