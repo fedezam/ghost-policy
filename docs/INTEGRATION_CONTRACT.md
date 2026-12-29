@@ -16,7 +16,7 @@ The candidate is embedded both as a parsed JSON object and as its exact original
 
 ## External CI requirements
 
-The read-only verifier queries the private source repository using GitHub's API. It requires a runtime token with only the minimum repository permissions needed to read Actions runs/jobs, commits, and contents. Set it in the caller's environment as `GHOST_POLICY_SOURCE_READ_TOKEN`; never commit it or add it to workflow files.
+The read-only verifier queries the private source repository using GitHub's API. It requires a runtime token with only the minimum repository permissions needed to read Actions runs/jobs, commits, and contents. Set it in the caller's environment as `GHOST_POLICY_SOURCE_READ_TOKEN`; never commit it, print it, store it in a workflow file, or forward it to candidate code.
 
 The referenced run must:
 - belong to the policy-pinned source repository;
@@ -29,7 +29,13 @@ The referenced run must:
 
 The exact staging commit must have one parent equal to the current head of the policy-pinned `design/ghost-continuity-runner-v1` base branch. Its changed-file set and staged file bytes must match the signed candidate plan; the verifier independently retrieves the parent file bytes, checks every `expected_sha256`, and reconstructs the unified diff to compare it with the signed diff.
 
-The workflow's Git blob SHA is pinned in external policy and checked both on the private default branch and at the exact staging commit. A modified workflow therefore fails even if it keeps the same path/name. The dedicated validation workflow is a prerequisite: until it is merged into the private repository's default branch, external CI evidence cannot be accepted.
+The workflow's Git blob SHA is pinned in external policy and checked both on the private default branch and at the exact staging commit. A modified workflow therefore fails even if it keeps the same path/name. The policy-pinned workflow has been observed on the private repository's default branch with the expected blob SHA. The verifier still validates the exact run and commit on every evidence review.
+
+## Trust key and activation
+
+The fingerprint of the human approval public key is pinned in `policy/policy.json`. The matching PEM file must be supplied locally as `trust/approval-public.pem` when invoking the verifier. The encrypted private key and passphrase remain outside Ghost, this repository, and all workflows. Never upload the private key or passphrase.
+
+The public PEM is not currently present in the repository tree. Until it is installed and a complete evidence bundle passes end-to-end verification, the supervisor is prepared but not fully activated.
 
 ## Invocation
 
@@ -38,7 +44,7 @@ python -m pip install -r requirements.txt
 PYTHONPATH=src python -m ghost_policy.verify --bundle evidence-bundle.json --public-key trust/approval-public.pem
 ```
 
-The public key fingerprint must also be pinned in `policy/policy.json`. An empty trust list intentionally denies every candidate.
+The verifier also requires the runtime read-only source token in `GHOST_POLICY_SOURCE_READ_TOKEN`. Do not put that token in the evidence bundle or repository.
 
 ## Result
 

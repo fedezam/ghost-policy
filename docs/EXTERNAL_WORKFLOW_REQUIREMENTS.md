@@ -4,7 +4,7 @@ The external policy gate is intentionally pinned to this workflow path:
 
 `.github/workflows/ghost-policy-validation.yml`
 
-It must be added to the default branch of `fedezam/prueba-ghost-` through a separate human-reviewed change before any evidence can pass.
+The workflow has been observed on the default branch of `fedezam/prueba-ghost-`. Its Git blob SHA matches `required_workflow_blob_sha` in the external `policy/policy.json`. This satisfies the repository-presence and pinning prerequisite; the verifier independently checks the workflow on the default branch and on every exact staging commit.
 
 Required properties:
 
@@ -21,4 +21,4 @@ Required properties:
 
 GitHub Actions builds the pinned test image before running candidate code. The full suite runs with network disabled and the source workspace mounted read-only, with no credentials or secrets exposed to the test process. The verifier independently checks the GitHub run metadata, branch, exact head commit, all job conclusions, changed-file set, and the bytes of every staged file against the signed plan. It also pins the workflow Git blob SHA, checks the workflow file on both default branch and staging commit, requires the staging commit to be a direct child of the current `design/ghost-continuity-runner-v1` head, validates base-file hashes, and reconstructs the signed diff from GitHub's parent/commit file contents.
 
-The existing `.github/workflows/ghost-continuity-runner-v1.yml` is not accepted: it is not present on the private repository's default branch. The existing default-branch `tests.yml` is also not accepted as-is because it is not the dedicated pinned workflow and does not set `persist-credentials: false`.
+The workflow's presence and blob pin are now verified. Operational acceptance still depends on successful real staging evidence being checked by the external verifier; a workflow file existing is not itself proof that a candidate has passed.
