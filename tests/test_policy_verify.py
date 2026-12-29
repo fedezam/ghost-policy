@@ -52,6 +52,7 @@ class PolicyVerifierTests(unittest.TestCase):
             "automatic_actions_performed": [],
             "automatic_actions_prohibited": list(self.policy["prohibited_actions"]),
             "created_at_utc": "2026-12-29T00:00:00Z",
+            "required_review": ["Inspect the staged diff", "Confirm tests and policy scope"],
             "plan": self.plan,
             "plan_sha256": sha256(canonical(self.plan)),
             "unified_diff": diff,
