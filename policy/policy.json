@@ -7,7 +7,9 @@
   "required_workflow_path": ".github/workflows/ghost-policy-validation.yml",
   "required_workflow_blob_sha": "8488d893e4a6a873c9a3f483111cc4f541adc120",
   "staging_branch_prefix": "fix/ghost-policy-staging/",
-  "trusted_signer_fingerprints": [],
+  "trusted_signer_fingerprints": [
+    "5f769258513a43ab2f31e6ea4dd36d6051b0455487bd5175afab22855a6252dd"
+  ],
   "allowed_path_prefixes": [
     "tools/ghost_runner_",
     "tests/test_ghost_runner_",
