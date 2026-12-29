@@ -96,6 +96,8 @@ def validate_policy(policy: dict) -> None:
                   "required_workflow_path", "required_workflow_blob_sha", "staging_branch_prefix"):
         if not isinstance(policy.get(field), str) or not policy[field]:
             raise PolicyError(f"Missing policy field: {field}")
+    if not re.fullmatch(r"[0-9a-f]{40}", policy["required_workflow_blob_sha"]):
+        raise PolicyError("Pinned workflow blob SHA must be 40 lowercase hexadecimal characters")
     if not isinstance(policy.get("trusted_signer_fingerprints"), list):
         raise PolicyError("Trusted signer list must be an array")
     if not policy["trusted_signer_fingerprints"]:
@@ -272,7 +274,7 @@ def verify_github_evidence(evidence: dict, policy: dict, token: str, candidate_p
     workflow_default = api_get(
         f"{api}/contents/{workflow_path}?ref={quote(policy['source_default_branch'], safe='')}", token
     )
-    if workflow_default.get("sha") != policy["required_workflow_blob_sha"]:
+    if workflow_default.get("type") != "file" or workflow_default.get("sha") != policy["required_workflow_blob_sha"]:
         raise PolicyError("Default-branch CI workflow blob differs from the externally pinned version")
 
     jobs = api_get(f"{api}/actions/runs/{run_id}/jobs?per_page=100", token)
@@ -307,7 +309,7 @@ def verify_github_evidence(evidence: dict, policy: dict, token: str, candidate_p
         raise PolicyError("Staging commit changed-file set does not match the signed candidate plan")
 
     workflow_staged = api_get(f"{api}/contents/{workflow_path}?ref={commit_sha}", token)
-    if workflow_staged.get("sha") != policy["required_workflow_blob_sha"]:
+    if workflow_staged.get("type") != "file" or workflow_staged.get("sha") != policy["required_workflow_blob_sha"]:
         raise PolicyError("Staging commit contains a different or modified CI workflow")
 
     diff_chunks = []
