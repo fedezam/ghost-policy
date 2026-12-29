@@ -21,13 +21,13 @@ The read-only verifier queries the private source repository using GitHub's API.
 The referenced run must:
 - belong to the policy-pinned source repository;
 - be completed with conclusion `success`;
-- use the policy-pinned workflow path;
+- use `.github/workflows/ghost-policy-validation.yml`, which must exist on the private repository's default branch;
 - have `head_sha` equal to `staging_commit_sha`;
-- run on a branch beginning with the policy-pinned staging prefix;
-- be triggered by `workflow_dispatch`;
+- run on a branch beginning with `fix/ghost-policy-staging/`;
+- be triggered by a direct `push` event;
 - have every returned job completed successfully.
 
-The exact staging commit must have one parent, and its changed-file set and file bytes must match the signed candidate plan.
+The exact staging commit must have one parent, and its changed-file set and file bytes must match the signed candidate plan. The dedicated validation workflow is a prerequisite: until it is merged into the private repository's default branch, external CI evidence cannot be accepted.
 
 ## Invocation
 
