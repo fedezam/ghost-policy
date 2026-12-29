@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from ghost_policy.verify import (
     ALGORITHM, BUNDLE_SCHEMA, CANDIDATE_SCHEMA, PAYLOAD_SCHEMA, RECEIPT_SCHEMA,
-    PolicyError, canonical, sha256, validate_candidate, verify_receipt,
+    PolicyError, canonical, sha256, validate_candidate, verify_receipt, verify_github_evidence,
 )
 
 
@@ -141,7 +141,7 @@ class PolicyVerifierTests(unittest.TestCase):
             validate_candidate(self.candidate, canonical(self.candidate), self.policy)
 
     def test_rejects_path_traversal(self):
-        self.plan["operations"][0]["path"] = "tools/ghost_runner_../secrets.py"
+        self.plan["operations"][0]["path"] = "tools/ghost_runner_module/../../secrets.py"
         self.candidate["plan_sha256"] = sha256(canonical(self.plan))
         with self.assertRaisesRegex(PolicyError, "traversal"):
             validate_candidate(self.candidate, canonical(self.candidate), self.policy)
@@ -150,6 +150,72 @@ class PolicyVerifierTests(unittest.TestCase):
         self.candidate["verification"]["changed_files"] = ["tools/ghost_runner_other.py"]
         with self.assertRaisesRegex(PolicyError, "does not match"):
             validate_candidate(self.candidate, canonical(self.candidate), self.policy)
+
+    def test_verifies_exact_github_ci_commit_and_staged_bytes(self):
+        commit_sha = "a" * 40
+        parent_sha = "b" * 40
+        run = {
+            "repository": {"full_name": "fedezam/prueba-ghost-"},
+            "status": "completed",
+            "conclusion": "success",
+            "path": ".github/workflows/ghost-continuity-runner-v1.yml@refs/heads/policy-staging/candidate-1",
+            "head_sha": commit_sha,
+            "head_branch": "policy-staging/candidate-1",
+            "event": "workflow_dispatch"
+        }
+        jobs = {"total_count": 1, "jobs": [{"status": "completed", "conclusion": "success"}]}
+        commit = {"parents": [{"sha": parent_sha}], "files": [{"filename": "tools/ghost_runner_example.py"}]}
+        content = {
+            "type": "file",
+            "encoding": "base64",
+            "content": base64.b64encode(b"VALUE = 2\\n").decode()
+        }
+        with patch("ghost_policy.verify.api_get", side_effect=[run, jobs, commit, content]):
+            result = verify_github_evidence(
+                {"schema": "ghost.policy.github-ci-evidence.v1", "workflow_run_id": 99,
+                 "staging_commit_sha": commit_sha},
+                self.policy, "read-only-test-token",
+                ["tools/ghost_runner_example.py"],
+                {"tools/ghost_runner_example.py": b"VALUE = 2\\n"}
+            )
+        self.assertEqual(result["staging_commit_sha"], commit_sha)
+        self.assertEqual(result["verified_jobs"], 1)
+
+    def test_rejects_ci_run_for_different_commit(self):
+        run = {
+            "repository": {"full_name": "fedezam/prueba-ghost-"},
+            "status": "completed", "conclusion": "success",
+            "path": ".github/workflows/ghost-continuity-runner-v1.yml",
+            "head_sha": "c" * 40, "head_branch": "policy-staging/candidate-1",
+            "event": "workflow_dispatch"
+        }
+        with patch("ghost_policy.verify.api_get", return_value=run):
+            with self.assertRaisesRegex(PolicyError, "does not match staging_commit_sha"):
+                verify_github_evidence(
+                    {"schema": "ghost.policy.github-ci-evidence.v1", "workflow_run_id": 99,
+                     "staging_commit_sha": "a" * 40},
+                    self.policy, "read-only-test-token",
+                    ["tools/ghost_runner_example.py"],
+                    {"tools/ghost_runner_example.py": b"VALUE = 2\\n"}
+                )
+
+    def test_rejects_failed_ci_run(self):
+        run = {
+            "repository": {"full_name": "fedezam/prueba-ghost-"},
+            "status": "completed", "conclusion": "failure",
+            "path": ".github/workflows/ghost-continuity-runner-v1.yml",
+            "head_sha": "a" * 40, "head_branch": "policy-staging/candidate-1",
+            "event": "workflow_dispatch"
+        }
+        with patch("ghost_policy.verify.api_get", return_value=run):
+            with self.assertRaisesRegex(PolicyError, "not completed successfully"):
+                verify_github_evidence(
+                    {"schema": "ghost.policy.github-ci-evidence.v1", "workflow_run_id": 99,
+                     "staging_commit_sha": "a" * 40},
+                    self.policy, "read-only-test-token",
+                    ["tools/ghost_runner_example.py"],
+                    {"tools/ghost_runner_example.py": b"VALUE = 2\\n"}
+                )
 
     def test_rejects_missing_trusted_key_policy(self):
         self.policy["trusted_signer_fingerprints"] = []
