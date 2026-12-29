@@ -1,0 +1,22 @@
+# Required private-source validation workflow
+
+The external policy gate is intentionally pinned to this workflow path:
+
+`.github/workflows/ghost-policy-validation.yml`
+
+It must be added to the default branch of `fedezam/prueba-ghost-` through a separate human-reviewed change before any evidence can pass.
+
+Required properties:
+
+- Trigger only on `push` to `fix/ghost-policy-staging/**`.
+- `permissions: contents: read`.
+- `actions/checkout` must set `persist-credentials: false`.
+- No secrets, API keys, model credentials, or write-capable tokens.
+- Fixed Python version and bounded job timeout.
+- Run the complete offline runner test suite, including approval, promotion review, isolated verifier, executor, scheduler, and continuity tests.
+- No network-dependent model calls, Notion writes, commits, pushes, merges, releases, or deployments.
+- The workflow must not accept a candidate-provided test command or alter its own test scope.
+
+The verifier independently checks the GitHub run metadata, branch, exact head commit, all job conclusions, changed-file set, and the bytes of every staged file against the signed plan.
+
+The existing `.github/workflows/ghost-continuity-runner-v1.yml` is not accepted: it is not present on the private repository's default branch. The existing default-branch `tests.yml` is also not accepted as-is because it is not the dedicated pinned workflow and does not set `persist-credentials: false`.
