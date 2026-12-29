@@ -15,7 +15,7 @@ This repository is intentionally separate from the private Ghost implementation 
 
 ## Initial status
 
-The repository bootstrap is in progress. Until branch protection / rulesets are configured and verified, this repository must be treated as **not yet an operational trust anchor**.
+The repository bootstrap is in progress. The verifier and schemas are being tested in a dedicated branch. Until branch protection / rulesets are configured and verified, the trusted public key is pinned, and the dedicated external validation workflow exists on the private source repository's default branch, this repository must be treated as **not yet an operational trust anchor**.
 
 See:
 - [Policy boundary](docs/POLICY_BOUNDARY.md)

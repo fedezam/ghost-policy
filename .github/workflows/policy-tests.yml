@@ -1,0 +1,46 @@
+name: Ghost Policy tests
+
+on:
+  push:
+    branches: [main, "bootstrap/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install verifier dependency
+        run: python -m pip install -r requirements.txt
+      - name: Validate policy and evidence schemas
+        run: |
+          python - <<'PY'
+          import json
+          from jsonschema import Draft202012Validator
+          for path in (
+              "schemas/ghost.policy.policy.v1.schema.json",
+              "schemas/ghost.policy.evidence-bundle.v1.schema.json",
+              "schemas/ghost.policy.review-result.v1.schema.json",
+          ):
+              with open(path, "r", encoding="utf-8") as handle:
+                  schema = json.load(handle)
+              Draft202012Validator.check_schema(schema)
+              print(path + ": valid")
+          policy = json.load(open("policy/policy.json", "r", encoding="utf-8"))
+          Draft202012Validator(schema=json.load(open("schemas/ghost.policy.policy.v1.schema.json", "r", encoding="utf-8"))).validate(policy)
+          PY
+      - name: Run policy tests
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -v

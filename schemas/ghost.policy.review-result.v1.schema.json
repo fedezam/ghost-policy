@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/fedezam/ghost-policy/blob/main/schemas/ghost.policy.review-result.v1.schema.json",
+  "title": "Ghost policy review result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "status", "candidate_id", "policy_version", "approval_key_fingerprint", "external_ci", "promotion_authorized", "automatic_actions_performed", "next_step"],
+  "properties": {
+    "schema": {"const": "ghost.policy.review-result.v1"},
+    "status": {"const": "valid_for_human_review"},
+    "candidate_id": {"type": "string"},
+    "policy_version": {"type": "string"},
+    "approval_key_fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "external_ci": {"type": "object"},
+    "promotion_authorized": {"const": false},
+    "automatic_actions_performed": {"const": []},
+    "next_step": {"const": "independent_human_review"}
+  }
+}
