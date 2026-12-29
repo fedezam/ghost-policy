@@ -223,7 +223,7 @@ class PolicyVerifierTests(unittest.TestCase):
             validate_policy(self.policy)
 
     def test_bundle_preserves_exact_candidate_file_bytes(self):
-        raw = json.dumps(self.candidate, indent=2, sort_keys=True).encode("utf-8") + b"\\n"
+        raw = json.dumps(self.candidate, indent=2, sort_keys=True).encode("utf-8") + b"\n"
         receipt = self.make_receipt(raw=raw)
         bundle = {
             "schema": BUNDLE_SCHEMA,
@@ -252,12 +252,12 @@ class PolicyVerifierTests(unittest.TestCase):
         self.assertFalse(result["promotion_authorized"])
 
     def test_rejects_bundle_with_reencoded_candidate_bytes(self):
-        raw = json.dumps(self.candidate, indent=2, sort_keys=True).encode("utf-8") + b"\\n"
+        raw = json.dumps(self.candidate, indent=2, sort_keys=True).encode("utf-8") + b"\n"
         receipt = self.make_receipt(raw=raw)
         bundle = {
             "schema": BUNDLE_SCHEMA,
             "candidate": self.candidate,
-            "candidate_raw_base64": base64.b64encode(canonical(self.candidate) + b"\\n").decode(),
+            "candidate_raw_base64": base64.b64encode(canonical(self.candidate) + b"\n").decode(),
             "approval_receipt": receipt,
             "github_ci_evidence": {
                 "schema": "ghost.policy.github-ci-evidence.v1",
