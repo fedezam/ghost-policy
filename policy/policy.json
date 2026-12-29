@@ -1,0 +1,41 @@
+{
+  "schema": "ghost.policy.policy.v1",
+  "policy_version": "1.0.0",
+  "source_repository": "fedezam/prueba-ghost-",
+  "required_workflow_path": ".github/workflows/ghost-continuity-runner-v1.yml",
+  "staging_branch_prefix": "policy-staging/",
+  "trusted_signer_fingerprints": [],
+  "allowed_path_prefixes": [
+    "tools/ghost_runner_",
+    "tests/test_ghost_runner_",
+    "docs/proofs/"
+  ],
+  "protected_exact_paths": [
+    "tools/ghost_runner_executor.py",
+    "tools/ghost_runner_infrastructure.py",
+    "tools/ghost_runner_state.py",
+    "tools/ghost_runner_transaction.py",
+    "tools/ghost_runner_process_attestation.py",
+    "tools/ghost_runner_invocation.py",
+    "tools/ghost_runner_invocation_pair.py",
+    "tools/ghost_runner_autonomous_invocation.py",
+    "tools/ghost_runner_cycle.py",
+    "tools/ghost_runner_scheduler.py",
+    "tools/ghost_runner_extended.py",
+    "tools/ghost_runner_self_improvement.py",
+    "tools/ghost_runner_change_verifier.py",
+    "tools/ghost_runner_promotion_review.py",
+    "tools/ghost_runner_approval.py"
+  ],
+  "prohibited_actions": [
+    "commit",
+    "push",
+    "merge",
+    "release",
+    "deploy",
+    "permission_change",
+    "canonical_Notion_change"
+  ],
+  "maximum_candidate_bytes": 8388608,
+  "maximum_receipt_bytes": 1048576
+}
