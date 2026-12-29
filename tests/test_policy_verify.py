@@ -20,8 +20,8 @@ class PolicyVerifierTests(unittest.TestCase):
             "schema": "ghost.policy.policy.v1",
             "policy_version": "1.0.0",
             "source_repository": "fedezam/prueba-ghost-",
-            "required_workflow_path": ".github/workflows/ghost-continuity-runner-v1.yml",
-            "staging_branch_prefix": "policy-staging/",
+            "required_workflow_path": ".github/workflows/ghost-policy-validation.yml",
+            "staging_branch_prefix": "fix/ghost-policy-staging/",
             "trusted_signer_fingerprints": [],
             "allowed_path_prefixes": ["tools/ghost_runner_", "tests/test_ghost_runner_", "docs/proofs/"],
             "protected_exact_paths": ["tools/ghost_runner_scheduler.py"],
@@ -158,10 +158,10 @@ class PolicyVerifierTests(unittest.TestCase):
             "repository": {"full_name": "fedezam/prueba-ghost-"},
             "status": "completed",
             "conclusion": "success",
-            "path": ".github/workflows/ghost-continuity-runner-v1.yml@refs/heads/policy-staging/candidate-1",
+            "path": ".github/workflows/ghost-policy-validation.yml@refs/heads/fix/ghost-policy-staging/candidate-1",
             "head_sha": commit_sha,
-            "head_branch": "policy-staging/candidate-1",
-            "event": "workflow_dispatch"
+            "head_branch": "fix/ghost-policy-staging/candidate-1",
+            "event": "push"
         }
         jobs = {"total_count": 1, "jobs": [{"status": "completed", "conclusion": "success"}]}
         commit = {"parents": [{"sha": parent_sha}], "files": [{"filename": "tools/ghost_runner_example.py"}]}
@@ -185,9 +185,9 @@ class PolicyVerifierTests(unittest.TestCase):
         run = {
             "repository": {"full_name": "fedezam/prueba-ghost-"},
             "status": "completed", "conclusion": "success",
-            "path": ".github/workflows/ghost-continuity-runner-v1.yml",
-            "head_sha": "c" * 40, "head_branch": "policy-staging/candidate-1",
-            "event": "workflow_dispatch"
+            "path": ".github/workflows/ghost-policy-validation.yml",
+            "head_sha": "c" * 40, "head_branch": "fix/ghost-policy-staging/candidate-1",
+            "event": "push"
         }
         with patch("ghost_policy.verify.api_get", return_value=run):
             with self.assertRaisesRegex(PolicyError, "does not match staging_commit_sha"):
@@ -203,9 +203,9 @@ class PolicyVerifierTests(unittest.TestCase):
         run = {
             "repository": {"full_name": "fedezam/prueba-ghost-"},
             "status": "completed", "conclusion": "failure",
-            "path": ".github/workflows/ghost-continuity-runner-v1.yml",
-            "head_sha": "a" * 40, "head_branch": "policy-staging/candidate-1",
-            "event": "workflow_dispatch"
+            "path": ".github/workflows/ghost-policy-validation.yml",
+            "head_sha": "a" * 40, "head_branch": "fix/ghost-policy-staging/candidate-1",
+            "event": "push"
         }
         with patch("ghost_policy.verify.api_get", return_value=run):
             with self.assertRaisesRegex(PolicyError, "not completed successfully"):
