@@ -20,7 +20,10 @@ class PolicyVerifierTests(unittest.TestCase):
             "schema": "ghost.policy.policy.v1",
             "policy_version": "1.0.0",
             "source_repository": "fedezam/prueba-ghost-",
+            "source_default_branch": "main",
+            "staging_base_branch": "design/ghost-continuity-runner-v1",
             "required_workflow_path": ".github/workflows/ghost-policy-validation.yml",
+            "required_workflow_blob_sha": "c1d739ee6fb15fd7c61b4ef1ed9ebeeb5cfb6e47",
             "staging_branch_prefix": "fix/ghost-policy-staging/",
             "trusted_signer_fingerprints": [],
             "allowed_path_prefixes": ["tools/ghost_runner_", "tests/test_ghost_runner_", "docs/proofs/"],
@@ -168,18 +171,96 @@ class PolicyVerifierTests(unittest.TestCase):
         content = {
             "type": "file",
             "encoding": "base64",
-            "content": base64.b64encode(b"VALUE = 2\\n").decode()
+            "content": base64.b64encode(b"VALUE = 2\n").decode()
         }
-        with patch("ghost_policy.verify.api_get", side_effect=[run, jobs, commit, content]):
+        workflow_file = {"type": "file", "sha": self.policy["required_workflow_blob_sha"]}
+        base_branch = {"commit": {"sha": parent_sha}}
+        with patch("ghost_policy.verify.api_get", side_effect=[
+            run, workflow_file, jobs, commit, base_branch, workflow_file, content
+        ]), patch("ghost_policy.verify.api_get_optional", return_value=None):
             result = verify_github_evidence(
                 {"schema": "ghost.policy.github-ci-evidence.v1", "workflow_run_id": 99,
                  "staging_commit_sha": commit_sha},
                 self.policy, "read-only-test-token",
                 ["tools/ghost_runner_example.py"],
-                {"tools/ghost_runner_example.py": b"VALUE = 2\\n"}
+                {"tools/ghost_runner_example.py": b"VALUE = 2\n"},
+                self.plan, self.candidate["unified_diff"]
             )
         self.assertEqual(result["staging_commit_sha"], commit_sha)
         self.assertEqual(result["verified_jobs"], 1)
+
+    def test_rejects_modified_pinned_workflow(self):
+        run = {
+            "repository": {"full_name": "fedezam/prueba-ghost-"},
+            "status": "completed", "conclusion": "success",
+            "path": ".github/workflows/ghost-policy-validation.yml",
+            "head_sha": "a" * 40, "head_branch": "fix/ghost-policy-staging/candidate-1",
+            "event": "push"
+        }
+        with patch("ghost_policy.verify.api_get", side_effect=[
+            run, {"type": "file", "sha": "0" * 40}
+        ]):
+            with self.assertRaisesRegex(PolicyError, "Default-branch CI workflow blob"):
+                verify_github_evidence(
+                    {"schema": "ghost.policy.github-ci-evidence.v1", "workflow_run_id": 99,
+                     "staging_commit_sha": "a" * 40},
+                    self.policy, "read-only-test-token",
+                    ["tools/ghost_runner_example.py"],
+                    {"tools/ghost_runner_example.py": b"VALUE = 2\n"},
+                    self.plan, self.candidate["unified_diff"]
+                )
+
+    def test_rejects_staging_commit_not_based_on_current_source_branch(self):
+        run = {
+            "repository": {"full_name": "fedezam/prueba-ghost-"},
+            "status": "completed", "conclusion": "success",
+            "path": ".github/workflows/ghost-policy-validation.yml",
+            "head_sha": "a" * 40, "head_branch": "fix/ghost-policy-staging/candidate-1",
+            "event": "push"
+        }
+        workflow_file = {"type": "file", "sha": self.policy["required_workflow_blob_sha"]}
+        jobs = {"total_count": 1, "jobs": [{"status": "completed", "conclusion": "success"}]}
+        commit = {"parents": [{"sha": "b" * 40}], "files": [{"filename": "tools/ghost_runner_example.py"}]}
+        stale_base = {"commit": {"sha": "c" * 40}}
+        with patch("ghost_policy.verify.api_get", side_effect=[run, workflow_file, jobs, commit, stale_base]):
+            with self.assertRaisesRegex(PolicyError, "current policy-pinned source branch head"):
+                verify_github_evidence(
+                    {"schema": "ghost.policy.github-ci-evidence.v1", "workflow_run_id": 99,
+                     "staging_commit_sha": "a" * 40},
+                    self.policy, "read-only-test-token",
+                    ["tools/ghost_runner_example.py"],
+                    {"tools/ghost_runner_example.py": b"VALUE = 2\n"},
+                    self.plan, self.candidate["unified_diff"]
+                )
+
+    def test_rejects_diff_not_reconstructed_from_staging_commit(self):
+        commit_sha = "a" * 40
+        parent_sha = "b" * 40
+        run = {
+            "repository": {"full_name": "fedezam/prueba-ghost-"},
+            "status": "completed", "conclusion": "success",
+            "path": ".github/workflows/ghost-policy-validation.yml",
+            "head_sha": commit_sha, "head_branch": "fix/ghost-policy-staging/candidate-1",
+            "event": "push"
+        }
+        workflow_file = {"type": "file", "sha": self.policy["required_workflow_blob_sha"]}
+        jobs = {"total_count": 1, "jobs": [{"status": "completed", "conclusion": "success"}]}
+        commit = {"parents": [{"sha": parent_sha}], "files": [{"filename": "tools/ghost_runner_example.py"}]}
+        base_branch = {"commit": {"sha": parent_sha}}
+        content = {"type": "file", "encoding": "base64",
+                   "content": base64.b64encode(b"VALUE = 2\n").decode()}
+        with patch("ghost_policy.verify.api_get", side_effect=[
+            run, workflow_file, jobs, commit, base_branch, workflow_file, content
+        ]), patch("ghost_policy.verify.api_get_optional", return_value=None):
+            with self.assertRaisesRegex(PolicyError, "independently reconstructed"):
+                verify_github_evidence(
+                    {"schema": "ghost.policy.github-ci-evidence.v1", "workflow_run_id": 99,
+                     "staging_commit_sha": commit_sha},
+                    self.policy, "read-only-test-token",
+                    ["tools/ghost_runner_example.py"],
+                    {"tools/ghost_runner_example.py": b"VALUE = 2\n"},
+                    self.plan, self.candidate["unified_diff"] + "# forged"
+                )
 
     def test_rejects_ci_run_for_different_commit(self):
         run = {
@@ -196,7 +277,7 @@ class PolicyVerifierTests(unittest.TestCase):
                      "staging_commit_sha": "a" * 40},
                     self.policy, "read-only-test-token",
                     ["tools/ghost_runner_example.py"],
-                    {"tools/ghost_runner_example.py": b"VALUE = 2\\n"}
+                    {"tools/ghost_runner_example.py": b"VALUE = 2\n"}
                 )
 
     def test_rejects_failed_ci_run(self):
@@ -214,7 +295,7 @@ class PolicyVerifierTests(unittest.TestCase):
                      "staging_commit_sha": "a" * 40},
                     self.policy, "read-only-test-token",
                     ["tools/ghost_runner_example.py"],
-                    {"tools/ghost_runner_example.py": b"VALUE = 2\\n"}
+                    {"tools/ghost_runner_example.py": b"VALUE = 2\n"}
                 )
 
     def test_rejects_stale_policy_version(self):
