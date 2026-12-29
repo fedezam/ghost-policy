@@ -30,3 +30,7 @@
 - A read-only source token is still a credential and must be supplied only at verifier runtime; it is never committed or stored by this repository.
 - CI success proves only the checks that the pinned workflow actually runs. Human review must inspect workflow changes and test coverage.
 - Branch protection/rulesets are repository settings and are not established by these source files. The supervisor is not an operational trust anchor until an administrator configures and independently verifies them.
+
+## Operational prerequisites
+
+The pinned `.github/workflows/ghost-policy-validation.yml` must first be added to the private repository's default branch through a separately reviewed change. It must trigger on `push` to `fix/ghost-policy-staging/**`, use `permissions: contents: read`, set `actions/checkout` to `persist-credentials: false`, and run the full offline test suite. Until then, the verifier correctly rejects runs from other workflows.
