@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/fedezam/ghost-policy/blob/main/schemas/ghost.policy.evidence-bundle.v1.schema.json",
+  "title": "Ghost policy evidence bundle",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "candidate", "candidate_raw_base64", "approval_receipt", "github_ci_evidence"],
+  "properties": {
+    "schema": {"const": "ghost.policy.evidence-bundle.v1"},
+    "candidate": {"type": "object"},
+    "candidate_raw_base64": {"type": "string", "contentEncoding": "base64", "minLength": 4},
+    "approval_receipt": {"type": "object"},
+    "github_ci_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "workflow_run_id", "staging_commit_sha"],
+      "properties": {
+        "schema": {"const": "ghost.policy.github-ci-evidence.v1"},
+        "workflow_run_id": {"type": "integer", "minimum": 1},
+        "staging_commit_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$"}
+      }
+    }
+  }
+}
