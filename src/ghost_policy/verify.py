@@ -137,6 +137,10 @@ def validate_candidate(candidate: dict, candidate_raw: bytes, policy: dict) -> t
         raise PolicyError("Invalid candidate_id")
     if candidate.get("status") != "awaiting_human_review" or candidate.get("approval_required") is not True:
         raise PolicyError("Candidate is not awaiting explicit human review")
+    try:
+        datetime.datetime.strptime(candidate.get("created_at_utc", ""), "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError) as exc:
+        raise PolicyError("Candidate created_at_utc is invalid") from exc
     if candidate.get("automatic_actions_performed") != []:
         raise PolicyError("Candidate reports automatic actions already performed")
     prohibited = candidate.get("automatic_actions_prohibited")
@@ -197,6 +201,9 @@ def validate_candidate(candidate: dict, candidate_raw: bytes, policy: dict) -> t
         raise PolicyError("Candidate tests timed out or timeout status is absent")
     if not isinstance(verification.get("test_command"), list) or not verification["test_command"]:
         raise PolicyError("Candidate is missing its test command record")
+    required_review = candidate.get("required_review")
+    if not isinstance(required_review, list) or not required_review:
+        raise PolicyError("Candidate is missing human review requirements")
     if verification.get("changed_files") != paths:
         raise PolicyError("Candidate changed_files does not match the signed plan")
     return plan, paths, contents
@@ -229,6 +236,10 @@ def verify_receipt(candidate: dict, candidate_raw: bytes, receipt: dict, public_
     for key, value in expected.items():
         if payload.get(key) != value:
             raise PolicyError(f"Approval receipt binding mismatch: {key}")
+    try:
+        datetime.datetime.strptime(payload.get("reviewed_at_utc", ""), "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError) as exc:
+        raise PolicyError("Approval receipt reviewed_at_utc is invalid") from exc
     signature = base64.b64decode(receipt.get("signature_base64", ""), validate=True)
     try:
         public_key.verify(
@@ -366,7 +377,7 @@ def verify_github_evidence(evidence: dict, policy: dict, token: str, candidate_p
 def verify_bundle(bundle_path: str, policy_path: str, public_key_path: str, token: str) -> dict:
     policy, _ = load_json(policy_path, 1024 * 1024)
     validate_policy(policy)
-    bundle, _ = load_json(bundle_path, 16 * 1024 * 1024)
+    bundle, _ = load_json(bundle_path, 32 * 1024 * 1024)
     if bundle.get("schema") != BUNDLE_SCHEMA:
         raise PolicyError("Unknown evidence bundle schema")
     candidate_raw_b64 = bundle.get("candidate_raw_base64")
