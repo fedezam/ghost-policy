@@ -23,7 +23,7 @@ class PolicyVerifierTests(unittest.TestCase):
             "source_default_branch": "main",
             "staging_base_branch": "design/ghost-continuity-runner-v1",
             "required_workflow_path": ".github/workflows/ghost-policy-validation.yml",
-            "required_workflow_blob_sha": "c1d739ee6fb15fd7c61b4ef1ed9ebeeb5cfb6e47",
+            "required_workflow_blob_sha": "8488d893e4a6a873c9a3f483111cc4f541adc120",
             "staging_branch_prefix": "fix/ghost-policy-staging/",
             "trusted_signer_fingerprints": [],
             "allowed_path_prefixes": ["tools/ghost_runner_", "tests/test_ghost_runner_", "docs/proofs/"],
