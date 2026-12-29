@@ -113,7 +113,7 @@ def safe_changed_path(path: object, policy: dict) -> str:
     return path
 
 
-def validate_candidate(candidate: dict, candidate_raw: bytes, policy: dict) -> tuple[dict, list]:
+def validate_candidate(candidate: dict, candidate_raw: bytes, policy: dict) -> tuple[dict, list, dict]:
     if candidate.get("schema") != CANDIDATE_SCHEMA:
         raise PolicyError("Unknown promotion candidate schema")
     candidate_id = candidate.get("candidate_id")
@@ -155,6 +155,10 @@ def validate_candidate(candidate: dict, candidate_raw: bytes, policy: dict) -> t
         raise PolicyError("Candidate unified_diff is empty")
     if candidate.get("verification", {}).get("diff_sha256") != sha256(diff.encode("utf-8")):
         raise PolicyError("Candidate diff hash mismatch")
+    old_paths = re.findall(r"^--- a/(.+)$", diff, re.MULTILINE)
+    new_paths = re.findall(r"^\+\+\+ b/(.+)$", diff, re.MULTILINE)
+    if old_paths != paths or new_paths != paths:
+        raise PolicyError("Unified diff paths do not match the signed plan")
     verification = candidate.get("verification")
     if not isinstance(verification, dict) or verification.get("status") != "passed":
         raise PolicyError("Candidate's isolated verification did not pass")
@@ -166,8 +170,6 @@ def validate_candidate(candidate: dict, candidate_raw: bytes, policy: dict) -> t
         raise PolicyError("Candidate tests timed out or timeout status is absent")
     if verification.get("changed_files") != paths:
         raise PolicyError("Candidate changed_files does not match the signed plan")
-    if candidate.get("candidate_id") + ".json" == "":
-        raise PolicyError("Invalid candidate filename")
     return plan, paths, contents
 
 
@@ -226,7 +228,8 @@ def verify_github_evidence(evidence: dict, policy: dict, token: str, candidate_p
         raise PolicyError("Workflow run belongs to a different repository")
     if run.get("status") != "completed" or run.get("conclusion") != "success":
         raise PolicyError("External GitHub Actions run is not completed successfully")
-    if run.get("path") != policy["required_workflow_path"]:
+    workflow_path = run.get("path", "").split("@", 1)[0]
+    if workflow_path != policy["required_workflow_path"]:
         raise PolicyError("Workflow path is not the policy-pinned workflow")
     if run.get("head_sha") != commit_sha:
         raise PolicyError("Workflow run head SHA does not match staging_commit_sha")
@@ -240,6 +243,8 @@ def verify_github_evidence(evidence: dict, policy: dict, token: str, candidate_p
     job_rows = jobs.get("jobs")
     if not isinstance(job_rows, list) or not job_rows:
         raise PolicyError("Workflow run contains no verifiable jobs")
+    if jobs.get("total_count") != len(job_rows):
+        raise PolicyError("Workflow job listing is incomplete; pagination is not accepted")
     if any(job.get("status") != "completed" or job.get("conclusion") != "success" for job in job_rows):
         raise PolicyError("At least one external CI job did not complete successfully")
 
@@ -267,7 +272,7 @@ def verify_github_evidence(evidence: dict, policy: dict, token: str, candidate_p
 
     return {
         "workflow_run_id": run_id,
-        "workflow_path": run.get("path"),
+        "workflow_path": workflow_path,
         "workflow_conclusion": run.get("conclusion"),
         "staging_branch": branch,
         "staging_commit_sha": commit_sha,
@@ -283,7 +288,18 @@ def verify_bundle(bundle_path: str, policy_path: str, public_key_path: str, toke
     bundle, _ = load_json(bundle_path, 16 * 1024 * 1024)
     if bundle.get("schema") != BUNDLE_SCHEMA:
         raise PolicyError("Unknown evidence bundle schema")
-    candidate, candidate_raw = load_json_from_object(bundle.get("candidate"), policy["maximum_candidate_bytes"])
+    candidate_raw_b64 = bundle.get("candidate_raw_base64")
+    if not isinstance(candidate_raw_b64, str):
+        raise PolicyError("Evidence bundle must include candidate_raw_base64 to preserve the signed bytes")
+    try:
+        candidate_raw = base64.b64decode(candidate_raw_b64, validate=True)
+        candidate = json.loads(candidate_raw.decode("utf-8"))
+    except Exception as exc:
+        raise PolicyError("candidate_raw_base64 is not valid UTF-8 JSON") from exc
+    if len(candidate_raw) > policy["maximum_candidate_bytes"]:
+        raise PolicyError("Candidate exceeds configured size limit")
+    if candidate != bundle.get("candidate"):
+        raise PolicyError("Embedded candidate object does not match candidate_raw_base64")
     receipt, _ = load_json_from_object(bundle.get("approval_receipt"), policy["maximum_receipt_bytes"])
     evidence = bundle.get("github_ci_evidence")
     if not isinstance(evidence, dict):
