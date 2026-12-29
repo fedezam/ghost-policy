@@ -2,8 +2,8 @@
   "schema": "ghost.policy.policy.v1",
   "policy_version": "1.0.0",
   "source_repository": "fedezam/prueba-ghost-",
-  "required_workflow_path": ".github/workflows/ghost-continuity-runner-v1.yml",
-  "staging_branch_prefix": "policy-staging/",
+  "required_workflow_path": ".github/workflows/ghost-policy-validation.yml",
+  "staging_branch_prefix": "fix/ghost-policy-staging/",
   "trusted_signer_fingerprints": [],
   "allowed_path_prefixes": [
     "tools/ghost_runner_",
