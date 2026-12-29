@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from ghost_policy.verify import (
     ALGORITHM, BUNDLE_SCHEMA, CANDIDATE_SCHEMA, PAYLOAD_SCHEMA, RECEIPT_SCHEMA,
-    PolicyError, canonical, sha256, validate_candidate, verify_receipt, verify_github_evidence,
+    PolicyError, canonical, sha256, validate_candidate, verify_receipt, verify_github_evidence, verify_bundle, validate_policy,
 )
 
 
@@ -216,6 +216,68 @@ class PolicyVerifierTests(unittest.TestCase):
                     ["tools/ghost_runner_example.py"],
                     {"tools/ghost_runner_example.py": b"VALUE = 2\\n"}
                 )
+
+    def test_rejects_stale_policy_version(self):
+        self.policy["policy_version"] = "0.9.0"
+        with self.assertRaisesRegex(PolicyError, "unsupported policy"):
+            validate_policy(self.policy)
+
+    def test_bundle_preserves_exact_candidate_file_bytes(self):
+        raw = json.dumps(self.candidate, indent=2, sort_keys=True).encode("utf-8") + b"\\n"
+        receipt = self.make_receipt(raw=raw)
+        bundle = {
+            "schema": BUNDLE_SCHEMA,
+            "candidate": self.candidate,
+            "candidate_raw_base64": base64.b64encode(raw).decode(),
+            "approval_receipt": receipt,
+            "github_ci_evidence": {
+                "schema": "ghost.policy.github-ci-evidence.v1",
+                "workflow_run_id": 99,
+                "staging_commit_sha": "a" * 40
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            policy_path = root / "policy.json"
+            policy_path.write_text(json.dumps(self.policy), encoding="utf-8")
+            public_path = root / "public.pem"
+            public_path.write_bytes(self.public.public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+            ))
+            bundle_path = root / "bundle.json"
+            bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+            with patch("ghost_policy.verify.verify_github_evidence", return_value={"workflow_run_id": 99}):
+                result = verify_bundle(str(bundle_path), str(policy_path), str(public_path), "read-only-test-token")
+        self.assertEqual(result["status"], "valid_for_human_review")
+        self.assertFalse(result["promotion_authorized"])
+
+    def test_rejects_bundle_with_reencoded_candidate_bytes(self):
+        raw = json.dumps(self.candidate, indent=2, sort_keys=True).encode("utf-8") + b"\\n"
+        receipt = self.make_receipt(raw=raw)
+        bundle = {
+            "schema": BUNDLE_SCHEMA,
+            "candidate": self.candidate,
+            "candidate_raw_base64": base64.b64encode(canonical(self.candidate) + b"\\n").decode(),
+            "approval_receipt": receipt,
+            "github_ci_evidence": {
+                "schema": "ghost.policy.github-ci-evidence.v1",
+                "workflow_run_id": 99,
+                "staging_commit_sha": "a" * 40
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            policy_path = root / "policy.json"
+            policy_path.write_text(json.dumps(self.policy), encoding="utf-8")
+            public_path = root / "public.pem"
+            public_path.write_bytes(self.public.public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+            ))
+            bundle_path = root / "bundle.json"
+            bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+            with self.assertRaisesRegex(PolicyError, "candidate_sha256"):
+                with patch("ghost_policy.verify.verify_github_evidence", return_value={"workflow_run_id": 99}):
+                    verify_bundle(str(bundle_path), str(policy_path), str(public_path), "read-only-test-token")
 
     def test_rejects_missing_trusted_key_policy(self):
         self.policy["trusted_signer_fingerprints"] = []
