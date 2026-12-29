@@ -1,0 +1,162 @@
+import base64
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+from ghost_policy.verify import (
+    ALGORITHM, BUNDLE_SCHEMA, CANDIDATE_SCHEMA, PAYLOAD_SCHEMA, RECEIPT_SCHEMA,
+    PolicyError, canonical, sha256, validate_candidate, verify_receipt,
+)
+
+
+class PolicyVerifierTests(unittest.TestCase):
+    def setUp(self):
+        self.policy = {
+            "schema": "ghost.policy.policy.v1",
+            "policy_version": "1.0.0",
+            "source_repository": "fedezam/prueba-ghost-",
+            "required_workflow_path": ".github/workflows/ghost-continuity-runner-v1.yml",
+            "staging_branch_prefix": "policy-staging/",
+            "trusted_signer_fingerprints": [],
+            "allowed_path_prefixes": ["tools/ghost_runner_", "tests/test_ghost_runner_", "docs/proofs/"],
+            "protected_exact_paths": ["tools/ghost_runner_scheduler.py"],
+            "prohibited_actions": ["commit", "push", "merge", "release", "deploy", "permission_change", "canonical_Notion_change"],
+            "maximum_candidate_bytes": 8388608,
+            "maximum_receipt_bytes": 1048576,
+        }
+        self.plan = {
+            "schema": "ghost.infrastructure.change-plan.v1",
+            "plan_id": "plan-test-1",
+            "objective": "Test a bounded module change",
+            "operations": [{
+                "type": "write_file",
+                "path": "tools/ghost_runner_example.py",
+                "content": "VALUE = 2\n",
+                "expected_sha256": None
+            }]
+        }
+        diff = "--- a/tools/ghost_runner_example.py\n+++ b/tools/ghost_runner_example.py\n@@ -0,0 +1 @@\n+VALUE = 2\n"
+        self.candidate = {
+            "schema": CANDIDATE_SCHEMA,
+            "candidate_id": "promotion-12345678-1234-1234-1234-123456789abc",
+            "status": "awaiting_human_review",
+            "approval_required": True,
+            "automatic_actions_performed": [],
+            "automatic_actions_prohibited": list(self.policy["prohibited_actions"]),
+            "created_at_utc": "2026-12-29T00:00:00Z",
+            "plan": self.plan,
+            "plan_sha256": sha256(canonical(self.plan)),
+            "unified_diff": diff,
+            "verification": {
+                "status": "passed",
+                "snapshot_isolated": True,
+                "live_workspace_modified": False,
+                "test_exit_code": 0,
+                "test_timed_out": False,
+                "test_command": ["python", "-m", "unittest"],
+                "diff_sha256": sha256(diff.encode()),
+                "changed_files": ["tools/ghost_runner_example.py"]
+            }
+        }
+        self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        self.public = self.key.public_key()
+        self.fingerprint = sha256(self.public.public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        ))
+        self.policy["trusted_signer_fingerprints"] = [self.fingerprint]
+
+    def make_receipt(self, candidate=None, raw=None):
+        candidate = candidate or self.candidate
+        raw = raw if raw is not None else canonical(candidate) + b"\n"
+        payload = {
+            "schema": PAYLOAD_SCHEMA,
+            "decision": "approve",
+            "candidate_id": candidate["candidate_id"],
+            "candidate_sha256": sha256(raw),
+            "plan_sha256": candidate["plan_sha256"],
+            "diff_sha256": candidate["verification"]["diff_sha256"],
+            "reviewed_at_utc": "2026-12-29T00:00:00Z",
+            "human_confirmation": "APPROVE " + candidate["candidate_id"],
+            "signer_key_sha256": self.fingerprint
+        }
+        signature = self.key.sign(
+            canonical(payload),
+            padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH),
+            hashes.SHA256()
+        )
+        return {
+            "schema": RECEIPT_SCHEMA,
+            "algorithm": ALGORITHM,
+            "payload": payload,
+            "signature_base64": base64.b64encode(signature).decode()
+        }
+
+    def test_valid_candidate_and_signature(self):
+        raw = canonical(self.candidate) + b"\n"
+        validate_candidate(self.candidate, raw, self.policy)
+        receipt = self.make_receipt(raw=raw)
+        with tempfile.TemporaryDirectory() as tmp:
+            pub = Path(tmp) / "public.pem"
+            pub.write_bytes(self.public.public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+            ))
+            self.assertEqual(
+                verify_receipt(self.candidate, raw, receipt, str(pub), self.policy),
+                self.fingerprint
+            )
+
+    def test_rejects_untrusted_key(self):
+        self.policy["trusted_signer_fingerprints"] = ["0" * 64]
+        raw = canonical(self.candidate) + b"\n"
+        receipt = self.make_receipt(raw=raw)
+        with tempfile.TemporaryDirectory() as tmp:
+            pub = Path(tmp) / "public.pem"
+            pub.write_bytes(self.public.public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+            ))
+            with self.assertRaisesRegex(PolicyError, "not trusted"):
+                verify_receipt(self.candidate, raw, receipt, str(pub), self.policy)
+
+    def test_rejects_altered_candidate_bytes(self):
+        raw = canonical(self.candidate) + b"\n"
+        receipt = self.make_receipt(raw=raw)
+        altered = raw + b" "
+        with tempfile.TemporaryDirectory() as tmp:
+            pub = Path(tmp) / "public.pem"
+            pub.write_bytes(self.public.public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+            ))
+            with self.assertRaisesRegex(PolicyError, "candidate_sha256"):
+                verify_receipt(self.candidate, altered, receipt, str(pub), self.policy)
+
+    def test_rejects_protected_path(self):
+        self.plan["operations"][0]["path"] = "tools/ghost_runner_scheduler.py"
+        self.candidate["plan_sha256"] = sha256(canonical(self.plan))
+        with self.assertRaisesRegex(PolicyError, "Protected"):
+            validate_candidate(self.candidate, canonical(self.candidate), self.policy)
+
+    def test_rejects_path_traversal(self):
+        self.plan["operations"][0]["path"] = "tools/ghost_runner_../secrets.py"
+        self.candidate["plan_sha256"] = sha256(canonical(self.plan))
+        with self.assertRaisesRegex(PolicyError, "traversal"):
+            validate_candidate(self.candidate, canonical(self.candidate), self.policy)
+
+    def test_rejects_changed_file_set_mismatch(self):
+        self.candidate["verification"]["changed_files"] = ["tools/ghost_runner_other.py"]
+        with self.assertRaisesRegex(PolicyError, "does not match"):
+            validate_candidate(self.candidate, canonical(self.candidate), self.policy)
+
+    def test_rejects_missing_trusted_key_policy(self):
+        self.policy["trusted_signer_fingerprints"] = []
+        with self.assertRaisesRegex(PolicyError, "fail-closed"):
+            from ghost_policy.verify import validate_policy
+            validate_policy(self.policy)
+
+
+if __name__ == "__main__":
+    unittest.main()
