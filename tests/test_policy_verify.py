@@ -277,7 +277,8 @@ class PolicyVerifierTests(unittest.TestCase):
                      "staging_commit_sha": "a" * 40},
                     self.policy, "read-only-test-token",
                     ["tools/ghost_runner_example.py"],
-                    {"tools/ghost_runner_example.py": b"VALUE = 2\n"}
+                    {"tools/ghost_runner_example.py": b"VALUE = 2\n"},
+                    self.plan, self.candidate["unified_diff"]
                 )
 
     def test_rejects_failed_ci_run(self):
@@ -295,7 +296,8 @@ class PolicyVerifierTests(unittest.TestCase):
                      "staging_commit_sha": "a" * 40},
                     self.policy, "read-only-test-token",
                     ["tools/ghost_runner_example.py"],
-                    {"tools/ghost_runner_example.py": b"VALUE = 2\n"}
+                    {"tools/ghost_runner_example.py": b"VALUE = 2\n"},
+                    self.plan, self.candidate["unified_diff"]
                 )
 
     def test_rejects_stale_policy_version(self):
