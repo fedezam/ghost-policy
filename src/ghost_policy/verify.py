@@ -19,7 +19,7 @@ import urllib.request
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 POLICY_SCHEMA = "ghost.policy.policy.v1"
 BUNDLE_SCHEMA = "ghost.policy.evidence-bundle.v1"
@@ -137,6 +137,7 @@ def validate_candidate(candidate: dict, candidate_raw: bytes, policy: dict) -> t
         raise PolicyError("Change plan must contain 1-20 operations")
     paths = []
     contents = {}
+    total_bytes = 0
     for operation in operations:
         if not isinstance(operation, dict) or operation.get("type") != "write_file":
             raise PolicyError("Only typed write_file operations are accepted")
@@ -144,6 +145,16 @@ def validate_candidate(candidate: dict, candidate_raw: bytes, policy: dict) -> t
         content = operation.get("content")
         if not isinstance(content, str):
             raise PolicyError(f"File content must be UTF-8 text: {path}")
+        content_bytes = content.encode("utf-8")
+        if len(content_bytes) > 1024 * 1024:
+            raise PolicyError(f"Planned file exceeds 1 MiB: {path}")
+        total_bytes += len(content_bytes)
+        if total_bytes > 5 * 1024 * 1024:
+            raise PolicyError("Change plan exceeds 5 MiB total")
+        expected_hash = operation.get("expected_sha256")
+        if expected_hash is not None and (not isinstance(expected_hash, str) or
+                                          not re.fullmatch(r"[0-9a-f]{64}", expected_hash)):
+            raise PolicyError(f"Invalid expected_sha256: {path}")
         if path in contents:
             raise PolicyError(f"Duplicate plan path: {path}")
         paths.append(path)
@@ -153,14 +164,16 @@ def validate_candidate(candidate: dict, candidate_raw: bytes, policy: dict) -> t
     diff = candidate.get("unified_diff")
     if not isinstance(diff, str) or not diff:
         raise PolicyError("Candidate unified_diff is empty")
-    if candidate.get("verification", {}).get("diff_sha256") != sha256(diff.encode("utf-8")):
+    verification = candidate.get("verification")
+    if not isinstance(verification, dict):
+        raise PolicyError("Candidate is missing its verification record")
+    if verification.get("diff_sha256") != sha256(diff.encode("utf-8")):
         raise PolicyError("Candidate diff hash mismatch")
     old_paths = re.findall(r"^--- a/(.+)$", diff, re.MULTILINE)
     new_paths = re.findall(r"^\+\+\+ b/(.+)$", diff, re.MULTILINE)
     if old_paths != paths or new_paths != paths:
         raise PolicyError("Unified diff paths do not match the signed plan")
-    verification = candidate.get("verification")
-    if not isinstance(verification, dict) or verification.get("status") != "passed":
+    if verification.get("status") != "passed":
         raise PolicyError("Candidate's isolated verification did not pass")
     if verification.get("snapshot_isolated") is not True or verification.get("live_workspace_modified") is not False:
         raise PolicyError("Candidate does not attest isolated verification and unchanged live workspace")
@@ -168,6 +181,8 @@ def validate_candidate(candidate: dict, candidate_raw: bytes, policy: dict) -> t
         raise PolicyError("Candidate test exit code is not zero")
     if verification.get("test_timed_out") is not False:
         raise PolicyError("Candidate tests timed out or timeout status is absent")
+    if not isinstance(verification.get("test_command"), list) or not verification["test_command"]:
+        raise PolicyError("Candidate is missing its test command record")
     if verification.get("changed_files") != paths:
         raise PolicyError("Candidate changed_files does not match the signed plan")
     return plan, paths, contents
@@ -180,6 +195,8 @@ def verify_receipt(candidate: dict, candidate_raw: bytes, receipt: dict, public_
     if not isinstance(payload, dict) or payload.get("schema") != PAYLOAD_SCHEMA:
         raise PolicyError("Invalid human approval payload")
     public_key = serialization.load_pem_public_key(Path(public_key_path).read_bytes())
+    if not isinstance(public_key, rsa.RSAPublicKey) or public_key.key_size < 2048:
+        raise PolicyError("Trusted approval key must be RSA with at least 2048 bits")
     fingerprint = sha256(public_key.public_bytes(
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
     ))
