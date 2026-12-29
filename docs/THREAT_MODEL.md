@@ -18,6 +18,8 @@
 | Replayed approval for another candidate | Candidate ID and all relevant hashes are checked against the signed payload. |
 | Candidate changes protected control-plane files | Independent allowlist and protected-path checks. |
 | CI result from another commit or workflow | Query GitHub Actions run by ID; require exact workflow path and head SHA. |
+| CI workflow replaced under the same path | Pin the workflow Git blob SHA in external policy and verify it on both default branch and staging commit. |
+| Candidate staged on a stale or altered base | Require the staging commit's single parent to equal the current pinned development branch head; verify base-file hashes and reconstruct the exact diff.
 | CI result from an unapproved branch | Require the policy staging branch prefix and explicit workflow_dispatch event. |
 | Staged source differs from signed plan | Compare commit changed-file set and retrieve each staged file at the exact commit to compare bytes with the signed plan. |
 | Failed, skipped, missing, or incomplete CI | Require completed successful workflow and every returned job completed successfully. |
