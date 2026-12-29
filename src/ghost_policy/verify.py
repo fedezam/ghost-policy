@@ -253,8 +253,8 @@ def verify_github_evidence(evidence: dict, policy: dict, token: str, candidate_p
     branch = run.get("head_branch", "")
     if not isinstance(branch, str) or not branch.startswith(policy["staging_branch_prefix"]):
         raise PolicyError("CI run did not execute on an approved staging branch")
-    if run.get("event") != "workflow_dispatch":
-        raise PolicyError("Only an explicit workflow_dispatch run is accepted")
+    if run.get("event") != "push":
+        raise PolicyError("Only a direct push validation on the policy staging branch is accepted")
 
     jobs = api_get(f"{api}/actions/runs/{run_id}/jobs?per_page=100", token)
     job_rows = jobs.get("jobs")
